@@ -1,0 +1,718 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>FFmpeg Command Builder</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --primary:#007AFF;
+    --text:#333;
+    --background:#f9f9f9;
+    --input:#fff;
+    --border:#ccc;
+  }
+  *, *::before, *::after{ box-sizing:border-box; }
+  body{
+    font-family:-apple-system,system-ui,Helvetica,Arial,sans-serif;
+    background:var(--background);
+    color:var(--text);
+    margin:0;
+    padding:12px;
+    overflow-x:hidden;
+  }
+  .container{ max-width:960px; margin:0 auto; padding:8px 10px; }
+  h1{color:var(--primary);margin-bottom:.5rem;}
+  .field{margin:.5rem 0;}
+  label{
+    display:block;
+    font-weight:600;
+    margin-bottom:.3rem;
+  }
+  input,select,button,textarea{
+    width:100%;
+    padding:.45rem .5rem;
+    border:1px solid var(--border);
+    border-radius:4px;
+    font-size:14px;
+    background:var(--input);
+  }
+  input:focus,select:focus,button:focus,textarea:focus{
+    outline:2px solid var(--primary);
+  }
+  button{
+    background:var(--primary);
+    color:#fff;
+    border:none;
+    cursor:pointer;
+    font-weight:600;
+  }
+  button:hover{background:#005edb;}
+  textarea{
+    height:120px;
+    font-family:monospace;
+    white-space:pre-wrap;
+    overflow-y:auto;
+    resize:vertical;
+  }
+  .note{font-size:14px;color:#666;margin-top:.4rem;}
+  .error{color:#d00;font-size:.9rem;margin-top:.2rem;}
+  .live{margin-top:.8rem;padding:.8rem;background:#e9f5ff;border-left:4px solid var(--primary);} 
+  .live h2{ margin:0 0 .25rem; font-size:1rem; }
+  .live code{display:block;word-break:break-all;}
+  .copy-success{
+    position:fixed;bottom:1rem;right:1rem;
+    background:#4caf50;color:#fff;padding:.5rem .9rem;
+    border-radius:4px;opacity:0;transition:opacity .3s;
+  }
+  .copy-success.show{opacity:1;}
+  .run-area{margin-top:1rem;padding:1rem;background:#fff;border:1px solid var(--border);border-radius:6px}
+  .row{display:flex;gap:.4rem;align-items:center;flex-wrap:wrap}
+  .inline-note{font-size:.85rem;color:#666}
+  .output{
+    margin-top:.6rem;
+    background:#0b0b0b;color:#e6e6e6;
+    padding:.6rem;border-radius:4px;
+    font-family:menlo,consolas,monospace; font-size:12px;
+    max-height:clamp(120px, 35vh, 220px); overflow:auto;
+  }
+  /* Responsive grid for compact layout */
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fit, minmax(220px, 1fr));
+    gap:12px 16px;
+    align-items:start;
+    margin-top:.5rem;
+  }
+  .grid .field{ margin:0; }
+  .grid .row{ align-items:stretch; }
+  /* Collapsible advanced section */
+  details.advanced{ margin-top:.6rem; }
+  details.advanced > summary{
+    cursor:pointer; list-style:none; font-weight:600; color:#222;
+    background:#fff; border:1px solid var(--border); border-radius:6px; padding:.6rem .8rem;
+  }
+  details.advanced[open] > summary{ border-bottom-left-radius:0; border-bottom-right-radius:0; }
+  details.advanced .content{
+    padding:.8rem; background:#fff; border:1px solid var(--border); border-top:none; border-bottom-left-radius:6px; border-bottom-right-radius:6px;
+  }
+  /* Keep button rows tidy */
+  .actions{ display:flex; flex-wrap:wrap; gap:.5rem; margin-top:.8rem; }
+  .actions button{ width:auto; }
+  @media (max-width: 420px){
+    h1{ font-size:1.25rem; }
+    .inline-note, .note{ font-size:.8rem; }
+    label{ font-size:.95rem; }
+    input,select,button,textarea{ font-size:13px; }
+  }
+  @media (max-height: 700px){
+    .output{ max-height:28vh; }
+    details.advanced{ margin-top:.4rem; }
+  }
+  /* Status toast for processing + completion */
+  .toast{position:fixed;left:1rem;bottom:1rem;z-index:9999;color:#fff;background:#333;border-radius:6px;padding:.6rem .9rem;display:flex;align-items:center;gap:.5rem;box-shadow:0 4px 18px rgba(0,0,0,.15);opacity:0;transform:translateY(8px);transition:opacity .2s, transform .2s}
+  .toast.show{opacity:1;transform:translateY(0)}
+  .toast.processing{background:#007aff}
+  .toast.success{background:#2e7d32}
+  .toast.error{background:#c62828}
+  .spinner{width:14px;height:14px;border:2px solid rgba(255,255,255,.7);border-right-color:transparent;border-radius:50%;display:inline-block;animation:spin .7s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+</style>
+</head>
+
+<body>
+<div class="container">
+<h1>FFmpeg Command Builder</h1>
+
+<div class="field">
+  <label for="inputFile">Select Input File</label>
+  <div class="row">
+    <input type="file" id="inputFile" accept="*/*">
+    <button id="nativePickBtn" type="button" style="width:auto">Pick via OS…</button>
+  </div>
+  <div class="inline-note" id="nativePathNote"></div>
+  <div id="inputError" class="error" aria-live="polite"></div>
+</div>
+
+<div class="grid">
+  <div class="field">
+    <label for="outputBase">Output Base Name (without extension)</label>
+    <input type="text" id="outputBase" placeholder="e.g. myVideo">
+    <div id="baseError" class="error" aria-live="polite"></div>
+  </div>
+
+  <div class="field">
+    <label for="outputDir">Output Folder (optional)</label>
+    <div class="row">
+      <input type="text" id="outputDir" placeholder="Defaults to app folder" style="flex:1;max-width:none">
+      <button id="pickOutputDirBtn" type="button" style="width:auto">Pick…</button>
+    </div>
+    <div class="inline-note">If empty, files go to the app's <code>output</code> folder: <code id="appPathNote"></code></div>
+  </div>
+
+  <div class="field">
+    <label for="container">Container / Output Format</label>
+    <select id="container"></select>
+  </div>
+
+  <div class="field">
+    <label for="videoCodec">Video Codec</label>
+    <select id="videoCodec"></select>
+  </div>
+
+  <div class="field">
+    <label for="audioCodec">Audio Codec</label>
+    <select id="audioCodec"></select>
+  </div>
+
+  <div class="field" style="display:flex;align-items:center;gap:.5rem">
+    <input type="checkbox" id="copyAll" />
+    <label for="copyAll" style="display:inline;font-weight:normal;margin:0;">Copy all streams (‑c copy)</label>
+  </div>
+</div>
+
+<details class="advanced">
+  <summary>Advanced encoding options</summary>
+  <div class="content">
+    <div class="grid">
+      <div class="field">
+        <label for="resolution">Resolution (optional – e.g. <code>1920x1080</code>)</label>
+        <input type="text" id="resolution" placeholder="1920x1080">
+      </div>
+      <div class="field">
+        <label for="bitrate">Video Bitrate (optional – e.g. <code>2500k</code>)</label>
+        <input type="text" id="bitrate" placeholder="2500k">
+      </div>
+      <div class="field">
+        <label for="crf">CRF (for libx264/libx265 – 0‑51, typical 23)</label>
+        <input type="number" id="crf" min="0" max="51" placeholder="23">
+      </div>
+      <div class="field">
+        <label for="preset">Preset (x264/x265 – veryfast … placebo)</label>
+        <select id="preset">
+          <option value="">– none –</option>
+          <option>ultrafast</option>
+          <option>superfast</option>
+          <option>veryfast</option>
+          <option>faster</option>
+          <option>fast</option>
+          <option>medium</option>
+          <option>slow</option>
+          <option>slower</option>
+          <option>veryslow</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="framerate">Frame‑rate (optional – e.g. <code>30</code>)</label>
+        <input type="number" id="framerate" min="1" placeholder="30">
+      </div>
+      <div class="field">
+        <label for="audioGain">Audio Gain (dB – optional)</label>
+        <input type="number" id="audioGain" step="0.1" placeholder="0">
+      </div>
+    </div>
+  </div>
+</details>
+
+<button id="generateBtn">Generate FFmpeg Command</button>
+
+<div class="live">
+  <h2>Generated command</h2>
+  <code id="cmdPreview"><em>Click “Generate…” to see the command</em></code>
+  <button id="copyBtn" style="margin-top:.5rem;">Copy to clipboard</button>
+</div>
+
+<div class="actions">
+  <button id="runBtn" type="button">Run command (Neutralino)</button>
+  <label style="display:inline; font-weight:normal">
+    <input type="checkbox" id="overwrite" checked>
+    Overwrite output if exists (adds -y)
+  </label>
+  <span class="inline-note">Runs with the input file's folder as working directory when selected via “Pick via OS…”.</span>
+</div>
+
+<div class="output" id="cmdOutput" aria-live="polite"></div>
+<div class="inline-note" id="exitNote"></div>
+
+<div class="note">
+  The command is ready to paste into a Terminal on macOS, Linux or Windows (Git‑Bash/PowerShell).<br>
+  Any option left empty will be omitted, letting ffmpeg decide defaults.
+</div>
+
+<div class="copy-success" id="copySuccess" role="alert" aria-live="assertive">
+  Command copied!
+</div>
+
+<!-- Status toast: shown while processing and on completion -->
+<div class="toast" id="statusToast" role="status" aria-live="polite"></div>
+
+<script src="js/neutralino.js"></script>
+<script>
+try { Neutralino && Neutralino.init && Neutralino.init(); } catch(e) {}
+/* -------------------------------------------------------------
+   Window state: load on start, save on resize/close/quit
+   ------------------------------------------------------------- */
+(function(){
+  async function getWindowStatePath(){
+    if(!(window.Neutralino && Neutralino.os && Neutralino.filesystem)) return null;
+    try{
+      const base = await Neutralino.os.getPath('data');
+      const appDir = joinPath(base, 'ffmpeg_gui');
+      try{ await Neutralino.filesystem.getStats(appDir); }
+      catch{ try{ await Neutralino.filesystem.createDirectory(appDir); }catch(_){} }
+      return joinPath(appDir, 'window-state.json');
+    }catch{ return null; }
+  }
+
+  async function loadWindowState(){
+    const path = await getWindowStatePath();
+    if(!path) return;
+    try{
+      const data = await Neutralino.filesystem.readFile(path);
+      const state = JSON.parse(data || '{}');
+      if(state && typeof state === 'object'){
+        if(state.width && state.height && Neutralino.window?.setSize){
+          await Neutralino.window.setSize({ width: Math.max(400, state.width), height: Math.max(250, state.height) });
+        }
+        if(typeof state.x === 'number' && typeof state.y === 'number' && Neutralino.window?.move){
+          await Neutralino.window.move(state.x, state.y);
+        }
+      }
+    }catch(_){ /* ignore if file missing or invalid */ }
+  }
+
+  async function saveWindowState(){
+    const path = await getWindowStatePath();
+    if(!path) return;
+    try{
+      const size = (await Neutralino.window?.getSize?.()) || { width: window.innerWidth, height: window.innerHeight };
+      let pos = { x: 0, y: 0 };
+      try{ pos = await (Neutralino.window?.getPosition?.() || Promise.resolve(pos)); }catch(_){/* ignore */}
+      const state = { width: size.width|0, height: size.height|0, x: pos.x|0, y: pos.y|0 };
+      await Neutralino.filesystem.writeFile(path, JSON.stringify(state));
+    }catch(_){ /* ignore write failures */ }
+  }
+
+  // Load previous state after init
+  loadWindowState();
+
+  // Debounced save on resize
+  let resizeTimer;
+  window.addEventListener('resize', ()=>{
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(saveWindowState, 500);
+  });
+
+  // Save on Neutralino window close event if available
+  try{
+    Neutralino.events?.on('windowClose', async ()=>{
+      await saveWindowState();
+      Neutralino.app?.exit?.(0);
+    });
+  }catch(_){/* ignore */}
+
+  // Expose for other parts (e.g., Cmd+Q handler)
+  window.__saveWindowState = saveWindowState;
+})();
+// macOS: Cmd+Q should quit the app (save window state first)
+(function(){
+  const isMac = /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent || '');
+  if(!isMac) return;
+  document.addEventListener('keydown', (ev)=>{
+    const key = ev.key || '';
+    if(ev.metaKey && (key === 'q' || key === 'Q')){
+      ev.preventDefault();
+      try{
+        if(window.Neutralino && Neutralino.app && typeof Neutralino.app.exit === 'function'){
+          const maybeSave = window.__saveWindowState ? window.__saveWindowState() : Promise.resolve();
+          Promise.resolve(maybeSave).finally(()=> Neutralino.app.exit(0));
+          return;
+        }
+      }catch(_){/* ignore */}
+      try{ window.close(); }catch(_){/* ignore */}
+    }
+  }, true);
+})();
+/* -------------------------------------------------------------
+   1️⃣  DATA: containers, codecs, defaults – easy to extend
+   ------------------------------------------------------------- */
+const options = {
+  containers: [
+    { val: 'mp4', label: 'MP4', video: ['libx264','libx265','copy','h264_nvenc','hevc_nvenc'], audio:['aac','mp3','copy','ac3']},
+    { val: 'mkv', label: 'MKV', video: ['libx264','libx265','copy','h264_nvenc','hevc_nvenc','vp9','av1'], audio:['aac','mp3','copy','ac3','flac','opus']},
+    { val: 'avi', label: 'AVI', video: ['libx264','libxvid','copy'], audio:['mp3','aac','copy']},
+    { val: 'webm', label: 'WebM', video: ['libvpx','libvpx-vp9','copy'], audio:['vorbis','opus','copy']},
+    { val: 'mp3', label: 'MP3 (audio only)', video: [], audio:['libmp3lame','copy']},
+  ]
+};
+
+/* -------------------------------------------------------------
+   2️⃣  DOM ELEMENT CACHING
+   ------------------------------------------------------------- */
+const $ = (id)=>document.getElementById(id);
+const containerSel = $('container');
+const videoCodecSel = $('videoCodec');
+const audioCodecSel = $('audioCodec');
+const cmdPreview   = $('cmdPreview');
+const generateBtn  = $('generateBtn');
+const copyBtn      = $('copyBtn');
+const copySuccess  = $('copySuccess');
+const runBtn       = $('runBtn');
+const cmdOutput    = $('cmdOutput');
+const exitNote     = $('exitNote');
+const nativePickBtn= $('nativePickBtn');
+const nativePathNote=$('nativePathNote');
+const outputDirInput = $('outputDir');
+const pickOutputDirBtn = $('pickOutputDirBtn');
+const appPathNote = $('appPathNote');
+
+// Track a native-selected absolute input path (via Neutralino)
+let nativeInputPath = null;
+
+// Initialize default output directory to app/output when available
+const APP_PATH = (typeof NL_PATH !== 'undefined') ? NL_PATH : '';
+const DEFAULT_OUTPUT_DIR = APP_PATH ? (APP_PATH.replace(/\\/g,'/').replace(/\/+$/, '') + '/output') : '';
+outputDirInput.value = '';
+appPathNote.textContent = DEFAULT_OUTPUT_DIR || APP_PATH || '';
+
+/* -------------------------------------------------------------
+   3️⃣  POPULATE SELECTS
+   ------------------------------------------------------------- */
+function populateContainers(){
+  options.containers.forEach(c=>{
+    const opt=document.createElement('option');
+    opt.value=c.val; opt.textContent=c.label;
+    containerSel.appendChild(opt);
+  });
+}
+function populateCodecs(){
+  const selContainer = containerSel.value;
+  const containerObj = options.containers.find(c=>c.val===selContainer);
+  // Video codecs
+  videoCodecSel.innerHTML='';
+  (containerObj.video||[]).forEach(v=>{
+    const opt=document.createElement('option');
+    opt.value=v; opt.textContent=v;
+    videoCodecSel.appendChild(opt);
+  });
+  if(!videoCodecSel.options.length){
+    const opt=document.createElement('option');
+    opt.value=''; opt.textContent='– not applicable –';
+    videoCodecSel.appendChild(opt);
+  }
+  // Audio codecs
+  audioCodecSel.innerHTML='';
+  (containerObj.audio||[]).forEach(a=>{
+    const opt=document.createElement('option');
+    opt.value=a; opt.textContent=a;
+    audioCodecSel.appendChild(opt);
+  });
+}
+populateContainers();
+populateCodecs();
+
+/* -------------------------------------------------------------
+   4️⃣  RE‑POPULATE CODECS WHEN CONTAINER CHANGES
+   ------------------------------------------------------------- */
+containerSel.addEventListener('change',populateCodecs);
+
+/* -------------------------------------------------------------
+   5️⃣  HELPER: safe quoting of filenames
+   ------------------------------------------------------------- */
+function shellEscape(str){
+  // Simple but reliable for POSIX shells (macOS/Linux)
+  // Wrap in single quotes and escape existing ones.
+  if (typeof str!=='string') return "''";
+  return `'${str.replace(/'/g, `'\\''`)}'`;
+}
+
+function stripExt(name){
+  if(!name) return '';
+  const i = name.lastIndexOf('.');
+  return i > 0 ? name.slice(0, i) : name;
+}
+
+function getInputBaseName(){
+  if(nativeInputPath){
+    return stripExt(basename(nativeInputPath));
+  }
+  const f = $('inputFile').files[0];
+  if(f && f.name) return stripExt(f.name);
+  return 'output';
+}
+
+/* -------------------------------------------------------------
+   6️⃣  COMMAND BUILDING
+   ------------------------------------------------------------- */
+function buildCommand(){
+  // ---- 6.1 Gather values -------------------------------------------------
+  const file = $('inputFile').files[0];
+  const inputError = $('inputError');
+  inputError.textContent='';
+  if(!file && !nativeInputPath){
+    inputError.textContent='Please pick an input file (use the file picker or “Pick via OS…”).';
+    return;
+  }
+
+  const baseName = $('outputBase').value.trim() || getInputBaseName();
+  const container = containerSel.value;
+  const vCodec    = videoCodecSel.value;
+  const aCodec    = audioCodecSel.value;
+  const copyAll   = $('copyAll').checked;
+
+  // optional fields
+  const res       = $('resolution').value.trim();
+  const bitrate   = $('bitrate').value.trim();
+  const crf       = $('crf').value.trim();
+  const preset    = $('preset').value;
+  const fps       = $('framerate').value.trim();
+  const audioGain = $('audioGain').value.trim();
+
+  // ---- 6.2 Start constructing ------------------------------------------------
+  let parts = ['ffmpeg'];
+  // Avoid interactive prompts/keystrokes blocking the process and reduce noise
+  parts.push('-nostdin','-hide_banner');
+  // Overwrite or not (default to overwrite for smoother UX if checkbox exists)
+  const overwriteEl = document.getElementById('overwrite');
+  if(overwriteEl){
+    const overwrite = !!overwriteEl.checked;
+    parts.push(overwrite ? '-y' : '-n');
+  }
+
+  // Input file (escaped)
+  const inputArg = nativeInputPath ? nativeInputPath : file.name;
+  parts.push('-i', shellEscape(inputArg));
+
+  // Copy‑all shortcut – overrides separate codec selections
+  if(copyAll){
+    parts.push('-c', 'copy');
+  }else{
+    // Video codec
+    if(vCodec){
+      if(vCodec==='copy'){
+        parts.push('-c:v','copy');
+      }else{
+        parts.push('-c:v',vCodec);
+      }
+    }
+    // Audio codec
+    if(aCodec){
+      if(aCodec==='copy'){
+        parts.push('-c:a','copy');
+      }else{
+        parts.push('-c:a',aCodec);
+      }
+    }
+  }
+
+  // Conditional options ----------------------------------------------------
+  if(res)      parts.push('-s',res);
+  if(bitrate)  parts.push('-b:v',bitrate);
+  if(crf)      parts.push('-crf',crf);
+  if(preset)   parts.push('-preset',preset);
+  if(fps)      parts.push('-r',fps);
+  if(audioGain){
+    // using volume filter for simplicity – works for most audio codecs
+    parts.push('-filter:a',`volume=${audioGain}dB`);
+  }
+
+  // Output file (escaped)
+  const outFile = `${baseName}.${container}`;
+  const desiredDir = outputDirInput.value.trim() || DEFAULT_OUTPUT_DIR || APP_PATH || '';
+  const outPath = desiredDir ? joinPath(desiredDir, outFile) : outFile;
+  parts.push(shellEscape(outPath));
+
+  return parts.join(' ');
+}
+
+/* -------------------------------------------------------------
+   7️⃣  UI: Generate & Live Preview
+   ------------------------------------------------------------- */
+generateBtn.addEventListener('click',()=>{
+  const cmd = buildCommand();
+  if(!cmd) return;   // validation already displayed
+  cmdPreview.textContent = cmd;
+});
+
+/* -------------------------------------------------------------
+   8️⃣  UI: Copy to clipboard with feedback
+   ------------------------------------------------------------- */
+copyBtn.addEventListener('click',()=>{
+  const text = cmdPreview.textContent.trim();
+  if(!text) return;
+  const after = ()=>{
+    copySuccess.classList.add('show');
+    setTimeout(()=>copySuccess.classList.remove('show'),1500);
+  };
+  if(window.Neutralino && Neutralino.clipboard && Neutralino.clipboard.writeText){
+    Neutralino.clipboard.writeText(text).then(after).catch(()=>{
+      navigator.clipboard?.writeText(text).then(after).catch(()=>alert('Copy failed'))
+    });
+  } else {
+    navigator.clipboard?.writeText(text).then(after).catch(()=>alert('Copy failed'))
+  }
+});
+
+/* -------------------------------------------------------------
+   9️⃣  Native file pick + helpers (basename/dirname)
+   ------------------------------------------------------------- */
+// Toast + OS notifications helpers
+const statusToast = document.getElementById('statusToast');
+function showStatusToast(text, variant='processing', persist=true){
+  if(!statusToast) return;
+  if(variant === 'processing'){
+    statusToast.innerHTML = `<span class="spinner" aria-hidden="true"></span><span>${text}</span>`;
+  } else {
+    statusToast.textContent = text;
+  }
+  statusToast.className = `toast show ${variant}`;
+  if(!persist){
+    setTimeout(()=>hideStatusToast(), 2200);
+  }
+}
+function hideStatusToast(){
+  if(!statusToast) return;
+  statusToast.className = 'toast';
+}
+async function notifyOS(title, body){
+  try{
+    if('Notification' in window){
+      if(Notification.permission === 'default'){
+        try{ await Notification.requestPermission(); }catch(_){/* ignore */}
+      }
+      if(Notification.permission === 'granted'){
+        new Notification(title, { body });
+      }
+    }
+  }catch(_){/* ignore */}
+}
+function basename(p){
+  if(!p) return '';
+  const s = p.replace(/\\/g,'/');
+  const i = s.lastIndexOf('/');
+  return i>=0 ? s.slice(i+1) : s;
+}
+function dirname(p){
+  if(!p) return '';
+  const s = p.replace(/\\/g,'/');
+  const i = s.lastIndexOf('/');
+  return i>=0 ? s.slice(0,i) : '.';
+}
+function joinPath(dir, file){
+  if(!dir) return file;
+  const d = dir.replace(/\\/g,'/').replace(/\/+$/, '');
+  return d + '/' + file;
+}
+
+async function ensureDir(dir){
+  if(!dir) return;
+  if(!(window.Neutralino && Neutralino.filesystem)) return;
+  try{
+    const st = await Neutralino.filesystem.getStats(dir);
+    if(st && st.isDirectory) return;
+  }catch(_){
+    try{ await Neutralino.filesystem.createDirectory(dir); }catch(e){}
+  }
+}
+
+nativePickBtn.addEventListener('click', async ()=>{
+  try{
+    if(!(window.Neutralino && Neutralino.os && Neutralino.os.showOpenDialog)){
+      alert('Neutralino API not available.');
+      return;
+    }
+    const files = await Neutralino.os.showOpenDialog('Select input file',{multiSelections:false});
+    if(files && files.length){
+      nativeInputPath = files[0];
+      nativePathNote.textContent = `Using input: ${nativeInputPath}`;
+      // Update preview if already generated
+      const cmd = buildCommand();
+      if(cmd) cmdPreview.textContent = cmd;
+    }
+  }catch(err){
+    alert('Failed to open dialog: '+err);
+  }
+});
+
+// Output folder picker
+pickOutputDirBtn.addEventListener('click', async ()=>{
+  try{
+    if(!(window.Neutralino && Neutralino.os && Neutralino.os.showFolderDialog)){
+      alert('Neutralino API not available.');
+      return;
+    }
+    const folder = await Neutralino.os.showFolderDialog('Select output folder');
+    if(folder){
+      outputDirInput.value = folder;
+      const cmd = buildCommand();
+      if(cmd) cmdPreview.textContent = cmd;
+    }
+  }catch(err){
+    alert('Failed to open folder dialog: '+err);
+  }
+});
+
+/* -------------------------------------------------------------
+   🔟  Run command via Neutralino (subprocess)
+   ------------------------------------------------------------- */
+runBtn.addEventListener('click', async ()=>{
+  const cmd = buildCommand();
+  if(!cmd) return;
+  if(!(window.Neutralino && Neutralino.os && Neutralino.os.execCommand)){
+    alert('Neutralino OS API not available. Cannot run command.');
+    return;
+  }
+  if(!nativeInputPath){
+    const proceed = confirm('The input was selected via the HTML file picker. Running requires filesystem access. Use “Pick via OS…” for best results. Continue anyway?');
+    if(!proceed) return;
+  }
+  // Show processing indicator and notify the OS
+  showStatusToast('Processing… Running ffmpeg', 'processing', true);
+  notifyOS('FFmpeg started', 'Processing has begun.');
+  cmdOutput.textContent = '$ ' + cmd + '\n\nRunning… This may take a while.';
+  exitNote.textContent = '';
+  runBtn.disabled = true; generateBtn.disabled = true; copyBtn.disabled = true; nativePickBtn.disabled = true;
+  try{
+    // Prefer output folder (or app/output) as cwd; ensure it exists
+    const userDir = outputDirInput.value.trim();
+    const desiredDir = userDir || DEFAULT_OUTPUT_DIR || APP_PATH || undefined;
+    if(desiredDir) await ensureDir(desiredDir);
+    const cwd = desiredDir || undefined;
+    // Build a run-time command that writes only the filename in cwd
+    const baseName = $('outputBase').value.trim() || getInputBaseName();
+    const container = containerSel.value;
+    const outFile = `${baseName}.${container}`;
+    const previewOutDir = userDir || DEFAULT_OUTPUT_DIR || APP_PATH || '';
+    const previewOutPath = previewOutDir ? joinPath(previewOutDir, outFile) : outFile;
+    const cmdToRun = cmd.replace(shellEscape(previewOutPath), shellEscape(outFile));
+    const result = await Neutralino.os.execCommand(cmdToRun, { cwd });
+    const out = [];
+    if(result.stdOut) out.push(result.stdOut);
+    if(result.stdErr) out.push(result.stdErr);
+    cmdOutput.textContent = '$ ' + cmdToRun + '\n\n' + (out.join('\n') || '[no output]');
+    exitNote.textContent = `Exit code: ${result.exitCode}  |  PID: ${result.pid}`;
+    if(result.exitCode !== 0 && /ffmpeg: not found|command not found/i.test(result.stdErr||'')){
+      exitNote.textContent += '  (Tip: Install ffmpeg and ensure it is on PATH)';
+    }
+    // Finish notification + toast
+    hideStatusToast();
+    if(result.exitCode === 0){
+      showStatusToast('Finished successfully', 'success', false);
+      notifyOS('FFmpeg finished', 'Completed successfully.');
+    } else {
+      showStatusToast('Finished with errors', 'error', false);
+      notifyOS('FFmpeg finished', `Exited with code ${result.exitCode}.`);
+    }
+  }catch(err){
+    cmdOutput.textContent = '$ ' + cmd + '\n\n' + String(err);
+    hideStatusToast();
+    showStatusToast('Run failed', 'error', false);
+    notifyOS('FFmpeg failed', String(err).slice(0, 120));
+  }finally{
+    runBtn.disabled = false; generateBtn.disabled = false; copyBtn.disabled = false; nativePickBtn.disabled = false;
+  }
+});
+</script>
+</div>
+</body>
+</html>
